@@ -1,8 +1,11 @@
 {{ define "content" }}
 <div amarra-hook="dialog">
   <button type="button" data-amarra-dialog-open>Open dialog</button>
-  <dialog data-amarra-dialog-target>
+  <dialog data-amarra-dialog-target id="e2e-dialog">
     <p>Dialog body</p>
+    <form method="get" action="/dialog">
+      <button type="submit">Reload page</button>
+    </form>
     <button type="button" data-amarra-dialog-close>Close</button>
   </dialog>
 </div>

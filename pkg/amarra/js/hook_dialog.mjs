@@ -19,8 +19,7 @@ export function makeDialog() {
       const dlg = el.querySelector("[data-amarra-dialog-target]");
       if (!dlg || typeof dlg.showModal !== "function") return;
       if (!dlg.getAttribute?.("aria-modal")) dlg.setAttribute?.("aria-modal", "true");
-      promoteOpenDialog(dlg);
-
+      syncDialogTopLayer(dlg);
       const openers = [...(el.querySelectorAll?.("[data-amarra-dialog-open]") ?? [])];
       const closers = [...(el.querySelectorAll?.("[data-amarra-dialog-close]") ?? [])];
       let opener = null;
@@ -83,12 +82,20 @@ export function makeDialog() {
 
 export const dialog = makeDialog();
 
-// #410: a 422 re-renders <dialog open>, which the browser treats as non-modal
-// (no ::backdrop, no focus trap), and showModal() throws while the attribute is
-// present. connect runs on first paint and again from updated after a morph.
-function promoteOpenDialog(dlg) {
-  if (!dlg.hasAttribute?.("open")) return;
-  if (isModalDialog(dlg)) return;
+// #410/#411: the server HTML owns `open`. Two shapes need work after a morph:
+// <dialog open> is non-modal (no ::backdrop, no focus trap) and showModal()
+// throws while the attribute is present, so remove it first; a shown dialog
+// whose attribute the morph removed stays in the top layer with .open false,
+// where close() alone is a no-op — the pair showModal() + close() releases it.
+function syncDialogTopLayer(dlg) {
+  const wantsOpen = dlg.hasAttribute?.("open") === true;
+  const isModal = isModalDialog(dlg);
+  if (wantsOpen === isModal) return;
+  if (!wantsOpen) {
+    dlg.showModal?.();
+    dlg.close?.();
+    return;
+  }
   dlg.removeAttribute?.("open");
   dlg.showModal?.();
 }

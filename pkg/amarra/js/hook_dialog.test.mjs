@@ -192,6 +192,49 @@ test("dialog hook does not open a closed dialog on connect", () => {
   assert.equal(dlg.matches(":modal"), false);
 });
 
+// #411: the 303 GET morph keeps the same <dialog> and drops the open
+// attribute. Chromium leaves it in the top layer with .open false, so close()
+// alone does not release :modal — showModal() + close() does.
+test("dialog hook releases the top layer when a morph drops the open attribute", () => {
+  const open = openerButton();
+  const dlg = dialogEl();
+  const hook = makeDialog();
+  const el = container([open], [dlg]);
+  hook.connect(el);
+  open.click();
+  assert.equal(dlg.matches(":modal"), true);
+
+  // Idiomorph removed the attribute but the node is the same.
+  dlg.open = false;
+  delete dlg.attrs.open;
+  dlg.close();
+  assert.equal(dlg.matches(":modal"), true, "close() alone leaves the ghost in Chromium");
+
+  hook.updated(el);
+  assert.equal(dlg.matches(":modal"), false, "ghost must leave the top layer");
+  assert.equal(dlg.open, false);
+
+  open.click();
+  assert.equal(dlg.open, true);
+  assert.equal(dlg.matches(":modal"), true, "opener works again after the ghost is freed");
+});
+
+test("dialog hook keeps a modal open when the morph still ships open", () => {
+  const dlg = dialogEl();
+  const open = openerButton();
+  const hook = makeDialog();
+  const el = container([open], [dlg]);
+  hook.connect(el);
+  open.click();
+
+  dlg.open = true;
+  dlg.setAttribute("open", "");
+  hook.updated(el);
+
+  assert.equal(dlg.matches(":modal"), true);
+  assert.equal(dlg.closeCalls, 0, "the sync must not close a dialog the server kept open");
+});
+
 // Drive morphs #amarra-main after the 422; the editor dialog comes back `open`.
 test("dialog hook updated promotes <dialog open> after a 422 morph", () => {
   const hook = makeDialog();
