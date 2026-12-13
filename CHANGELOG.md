@@ -4,6 +4,20 @@ All notable changes to the Cais framework are documented here.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.29.2] - 2026-12-13
+
+### Fixed
+
+- Dialog hook: a server-rendered `<dialog open>` (422 re-render, first paint) is promoted to `showModal()` on connect and again after a Drive morph, so it gets `::backdrop`, the focus trap and Esc. The `open` attribute is removed first because `showModal()` throws `InvalidStateError` while it is present (#410).
+- Dialog hook: a morph that drops `open` from a shown dialog (the 303 after a save) releases the top layer with `showModal()` + `close()`. Chromium kept `:modal` with `.open` false and the invisible `::backdrop` swallowed every click — the page looked frozen after saving (#411).
+- Kit `<.modal>` / `<.drawer>` accept the boolean `open` and emit the attribute; a tag without it inside `{{ range }}` no longer resolves `.Open` on the row struct (#410).
+
+### Upgrade
+
+- Patch release: no API change. Run `amarra-cais upgrade v0.29.2`.
+- Run `amarra-cais pwa` so vendored `amarra.js` carries the dialog top-layer sync. `--bump` is still required after changing icons/images/manifest.
+- Apps that worked around the ghost with a local `amarra:morphed` script can drop it.
+
 ## [0.29.1] - 2026-11-11
 
 ### Changed
