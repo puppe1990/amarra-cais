@@ -19,6 +19,7 @@ export function makeDialog() {
       const dlg = el.querySelector("[data-amarra-dialog-target]");
       if (!dlg || typeof dlg.showModal !== "function") return;
       if (!dlg.getAttribute?.("aria-modal")) dlg.setAttribute?.("aria-modal", "true");
+      promoteOpenDialog(dlg);
 
       const openers = [...(el.querySelectorAll?.("[data-amarra-dialog-open]") ?? [])];
       const closers = [...(el.querySelectorAll?.("[data-amarra-dialog-close]") ?? [])];
@@ -81,6 +82,25 @@ export function makeDialog() {
 }
 
 export const dialog = makeDialog();
+
+// #410: a 422 re-renders <dialog open>, which the browser treats as non-modal
+// (no ::backdrop, no focus trap), and showModal() throws while the attribute is
+// present. connect runs on first paint and again from updated after a morph.
+function promoteOpenDialog(dlg) {
+  if (!dlg.hasAttribute?.("open")) return;
+  if (isModalDialog(dlg)) return;
+  dlg.removeAttribute?.("open");
+  dlg.showModal?.();
+}
+
+// #410: the only way to observe the top layer; browsers without :modal throw.
+function isModalDialog(dlg) {
+  try {
+    return dlg.matches?.(":modal") === true;
+  } catch {
+    return false;
+  }
+}
 
 function loadDialogSrc(btn, dlg) {
   const src = btn.getAttribute?.("data-amarra-dialog-src") || btn.getAttribute?.("href") || "";

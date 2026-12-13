@@ -41,22 +41,44 @@ function frameEl() {
   };
 }
 
+// The dialog mock follows Chromium, not the IDL: showModal() throws
+// InvalidStateError while the `open` attribute is present, and close() does
+// not release the top layer when a morph already removed that attribute.
 function dialogEl(opts = {}) {
   const listeners = {};
-  const attrs = {};
+  const attrs = { ...(opts.attrs ?? {}) };
   const frame = opts.frame ?? null;
   const body = opts.body ?? null;
   return {
     listeners,
     attrs,
-    open: false,
+    open: opts.open ?? false,
+    modal: opts.modal ?? false,
+    showModalCalls: 0,
+    closeCalls: 0,
     showModal() {
+      this.showModalCalls += 1;
+      // Spec: open + already modal is a no-op; open without the top layer throws.
+      if (this.hasAttribute("open")) {
+        if (this.modal) return;
+        throw new Error("InvalidStateError: dialog is already open");
+      }
       this.open = true;
+      this.modal = true;
+      this.setAttribute("open", "");
     },
     close() {
+      this.closeCalls += 1;
+      // #411: Chromium leaves the dialog in :modal when a morph removed the
+      // attribute (IDL .open is false); close() alone is a no-op for the top layer.
       if (!this.open) return;
       this.open = false;
+      this.modal = false;
+      delete attrs.open;
       (listeners.close || []).forEach((fn) => fn({ preventDefault() {} }));
+    },
+    matches(sel) {
+      return sel === ":modal" ? this.modal === true : false;
     },
     addEventListener(type, fn) {
       (listeners[type] ??= []).push(fn);
@@ -72,11 +94,17 @@ function dialogEl(opts = {}) {
     focus() {
       this.focused = true;
     },
+    hasAttribute(n) {
+      return Object.hasOwn(attrs, n);
+    },
     getAttribute(n) {
       return Object.hasOwn(attrs, n) ? attrs[n] : null;
     },
     setAttribute(n, v) {
       attrs[n] = String(v);
+    },
+    removeAttribute(n) {
+      delete attrs[n];
     },
   };
 }
@@ -137,6 +165,46 @@ test("dialog hook keeps an existing aria-modal value", () => {
   dlg.attrs["aria-modal"] = "true";
   makeDialog().connect(container([], [dlg]));
   assert.equal(dlg.attrs["aria-modal"], "true");
+});
+
+// #410: a 422 re-renders the page with <dialog open>. The browser treats that
+// as non-modal (no ::backdrop, no focus trap) and showModal() throws
+// InvalidStateError while the attribute is present.
+test("dialog hook promotes a server-rendered <dialog open> to modal", () => {
+  const dlg = dialogEl({ open: true, attrs: { open: "" } });
+  makeDialog().connect(container([], [dlg]));
+
+  assert.equal(dlg.showModalCalls, 1);
+  assert.equal(dlg.matches(":modal"), true, "open without showModal has no top layer");
+  assert.equal(dlg.hasAttribute("open"), true, "showModal restores the attribute");
+});
+
+test("dialog hook leaves an already modal dialog open without showModal again", () => {
+  const dlg = dialogEl({ open: true, attrs: { open: "" }, modal: true });
+  makeDialog().connect(container([], [dlg]));
+  assert.equal(dlg.showModalCalls, 0);
+});
+
+test("dialog hook does not open a closed dialog on connect", () => {
+  const dlg = dialogEl();
+  makeDialog().connect(container([], [dlg]));
+  assert.equal(dlg.showModalCalls, 0);
+  assert.equal(dlg.matches(":modal"), false);
+});
+
+// Drive morphs #amarra-main after the 422; the editor dialog comes back `open`.
+test("dialog hook updated promotes <dialog open> after a 422 morph", () => {
+  const hook = makeDialog();
+  const el = container([openerButton()], [dialogEl()]);
+  hook.connect(el);
+  const dlg = el.querySelector("[data-amarra-dialog-target]");
+  assert.equal(dlg.matches(":modal"), false);
+
+  dlg.open = true;
+  dlg.setAttribute("open", "");
+  hook.updated(el);
+
+  assert.equal(dlg.matches(":modal"), true);
 });
 
 // #126: after a partial morph the old buttons stayed bound and the new ones
