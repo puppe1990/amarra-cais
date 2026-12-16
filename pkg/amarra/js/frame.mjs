@@ -29,15 +29,15 @@ export async function visitIntoFrame(el, href, opts = {}) {
   return true;
 }
 
-export function observeLazy(el, opts = {}) {
+export function observeLazy(el, opts = {}, onVisible = () => loadFrame(el, opts)) {
   const IO = opts.IntersectionObserver ?? globalThis.IntersectionObserver;
   if (typeof IO !== "function") {
-    return loadFrame(el, opts);
+    return onVisible();
   }
   const io = new IO((entries) => {
     if (!entries?.some?.((e) => e.isIntersecting)) return;
     io.disconnect();
-    void loadFrame(el, opts);
+    void onVisible();
   });
   io.observe(el);
   return io;
@@ -79,21 +79,52 @@ export function define(opts = {}) {
   if (typeof registry.get === "function" && registry.get("amarra-frame")) return true;
 
   class AmarraFrame extends Base {
+    #connected = false;
+    #loaded = false;
+    #observer = null;
+
     connectedCallback() {
-      if (!this.getAttribute("src")) return;
-      if (this.getAttribute("loading") === "lazy") {
-        observeLazy(this, opts);
-        return;
-      }
-      loadFrame(this, opts);
+      this.#connected = true;
+      this.#scheduleLoad();
+    }
+
+    disconnectedCallback() {
+      this.#connected = false;
+      this.#loaded = false;
+      this.#observer?.disconnect();
+      this.#observer = null;
+      bumpSequence(this);
     }
 
     static get observedAttributes() {
       return ["src"];
     }
 
-    attributeChangedCallback(name, prev, next) {
-      if (name === "src" && next && prev !== next) loadFrame(this, opts);
+    attributeChangedCallback(_name, prev, next) {
+      // The initial src reaction can run before connectedCallback, including on upgrade.
+      if (!this.#connected || prev === next) return;
+      if (!next) bumpSequence(this);
+      this.#scheduleLoad();
+    }
+
+    #scheduleLoad() {
+      if (!this.getAttribute("src")) return;
+      if (!this.#loaded && this.getAttribute("loading") === "lazy") {
+        if (!this.#observer) {
+          this.#observer = observeLazy(this, opts, () => {
+            this.#observer = null;
+            this.#load();
+          });
+        }
+        return;
+      }
+      this.#load();
+    }
+
+    #load() {
+      if (!this.#connected || !this.getAttribute("src")) return;
+      this.#loaded = true;
+      void loadFrame(this, opts);
     }
   }
 
