@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   finished_at TEXT,
   started_at TEXT,
-  worker_id TEXT
+  worker_id TEXT,
+  claim_version INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_poll ON jobs (queue, status, run_at, priority, id);
@@ -70,6 +71,7 @@ func EnsureSchema(db *sql.DB) error {
 	for _, stmt := range []string{
 		`ALTER TABLE jobs ADD COLUMN started_at TEXT`,
 		`ALTER TABLE jobs ADD COLUMN worker_id TEXT`,
+		`ALTER TABLE jobs ADD COLUMN claim_version INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.Exec(stmt); err != nil && !isDupColumn(err) {
 			return fmt.Errorf("jobs migrate: %w", err)

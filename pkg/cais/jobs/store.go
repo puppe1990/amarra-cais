@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -141,15 +142,19 @@ func (s *Store) RequeueStuck(ctx context.Context) (int64, error) {
 
 // MarkFinished sets status to finished.
 func (s *Store) MarkFinished(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `
-UPDATE jobs SET status = ?, finished_at = datetime('now') WHERE id = ?`,
-		StatusFinished, id,
-	)
-	return err
+	return s.markFinished(ctx, id, 0)
+}
+
+func (s *Store) markFinished(ctx context.Context, id, claimVersion int64) error {
+	return s.updateJob(ctx, id, claimVersion, "status = ?, finished_at = datetime('now')", StatusFinished)
 }
 
 // MarkFailed records failure; requeues with backoff or marks failed permanently.
 func (s *Store) MarkFailed(ctx context.Context, id int64, jobErr error, attempts, maxAttempts int) error {
+	return s.markFailed(ctx, id, 0, jobErr, attempts, maxAttempts)
+}
+
+func (s *Store) markFailed(ctx context.Context, id, claimVersion int64, jobErr error, attempts, maxAttempts int) error {
 	msg := ""
 	if jobErr != nil {
 		msg = jobErr.Error()
@@ -158,17 +163,36 @@ func (s *Store) MarkFailed(ctx context.Context, id int64, jobErr error, attempts
 		backoff := retryDelay(attempts)
 		// Clear the worker binding: the job is ready again, not owned by the
 		// worker that failed it (#138).
-		_, err := s.db.ExecContext(ctx, `
-UPDATE jobs SET status = ?, last_error = ?, run_at = datetime('now', ?), worker_id = NULL, started_at = NULL WHERE id = ?`,
-			StatusReady, msg, fmt.Sprintf("+%d seconds", int(backoff.Seconds())), id,
-		)
+		return s.updateJob(ctx, id, claimVersion,
+			"status = ?, last_error = ?, run_at = datetime('now', ?), worker_id = NULL, started_at = NULL",
+			StatusReady, msg, fmt.Sprintf("+%d seconds", int(backoff.Seconds())))
+	}
+	return s.updateJob(ctx, id, claimVersion, "status = ?, last_error = ?, finished_at = datetime('now')", StatusFailed, msg)
+}
+
+var errJobClaimLost = errors.New("job claim is no longer active")
+
+// A claim version survives RetryFailed resetting attempts. The public Mark
+// methods keep their original ID-only behavior for callers managing jobs.
+func (s *Store) updateJob(ctx context.Context, id, claimVersion int64, set string, args ...any) error {
+	query := "UPDATE jobs SET " + set + " WHERE id = ?"
+	args = append(args, id)
+	if claimVersion != 0 {
+		query += " AND status = ? AND claim_version = ?"
+		args = append(args, StatusRunning, claimVersion)
+	}
+	result, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil || claimVersion == 0 {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `
-UPDATE jobs SET status = ?, last_error = ?, finished_at = datetime('now') WHERE id = ?`,
-		StatusFailed, msg, id,
-	)
-	return err
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errJobClaimLost
+	}
+	return nil
 }
 
 // CountByStatus returns job counts grouped by status.
