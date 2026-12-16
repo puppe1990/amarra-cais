@@ -66,6 +66,70 @@ test("define returns false without customElements", () => {
   assert.equal(define({ customElements: null, HTMLElement: null }), false);
 });
 
+function registeredFrame({ loading } = {}) {
+  let Frame;
+  let observer;
+  const requests = [];
+  const attributes = new Map([
+    ["src", "/first"],
+    ["loading", loading],
+  ]);
+  define({
+    customElements: {
+      define(_name, klass) {
+        Frame = klass;
+      },
+    },
+    HTMLElement: class {
+      getAttribute(name) {
+        return attributes.get(name);
+      }
+    },
+    IntersectionObserver: class {
+      constructor(callback) {
+        this.intersect = () => callback([{ isIntersecting: true }]);
+        observer = this;
+      }
+      observe() {}
+      disconnect() {}
+    },
+    fetchFn: async (url) => {
+      requests.push(url);
+      return { text: async () => "" };
+    },
+    morphFn() {},
+  });
+
+  const el = new Frame();
+  const changeSrc = (next) => {
+    const prev = attributes.get("src");
+    attributes.set("src", next);
+    el.attributeChangedCallback("src", prev, next);
+  };
+  return { el, requests, changeSrc, intersect: () => observer.intersect() };
+}
+
+test("an eager frame fetches once when the initial src precedes connectedCallback", () => {
+  const { el, requests, changeSrc } = registeredFrame();
+  el.attributeChangedCallback("src", null, "/first");
+  el.connectedCallback();
+  assert.deepEqual(requests, ["/first"]);
+  changeSrc("/second");
+  assert.deepEqual(requests, ["/first", "/second"]);
+});
+
+test("a lazy frame waits for intersection and loads the latest src", () => {
+  const { el, requests, changeSrc, intersect } = registeredFrame({ loading: "lazy" });
+  el.attributeChangedCallback("src", null, "/first");
+  el.connectedCallback();
+  changeSrc("/second");
+  assert.deepEqual(requests, []);
+  intersect();
+  assert.deepEqual(requests, ["/second"]);
+  changeSrc("/third");
+  assert.deepEqual(requests, ["/second", "/third"]);
+});
+
 test("visitIntoFrame morphs the named frame instead of Drive", async () => {
   let req;
   const frameEl = {

@@ -70,19 +70,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 func (w *Worker) Run(ctx context.Context) error {
 	w.id = NewWorkerID()
 	pulse := w.pulse()
-	// Drain before RemoveWorker: dropping the heartbeat while a handler is
-	// still running lets RequeueOrphaned duplicate the job (#110).
-	defer func() {
-		w.drain()
-		_ = w.heartbeatStore().RemoveWorker(context.Background(), w.id)
-	}()
-
-	// Recover jobs whose worker heartbeat is gone (#172) without stealing live work.
-	if n, err := w.cfg.Store.RequeueOrphaned(ctx, DefaultWorkerStale); err != nil {
-		w.cfg.Logger.Printf("jobs requeue-orphaned: %v", err)
-	} else if n > 0 {
-		w.cfg.Logger.Printf("jobs requeued %d orphaned job(s) from previous run", n)
-	}
+	w.recoverOrphaned(ctx)
 
 	if err := w.ensureFinishedPrune(ctx); err != nil {
 		w.cfg.Logger.Printf("jobs prune-finished recurring: %v", err)
@@ -93,18 +81,15 @@ func (w *Worker) Run(ctx context.Context) error {
 		w.cfg.Logger.Printf("jobs heartbeat: %v", err)
 	}
 
-	go func() {
-		ticker := time.NewTicker(w.cfg.PollInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := w.heartbeatStore().TouchWorker(ctx, pulse); err != nil {
-					w.cfg.Logger.Printf("jobs heartbeat: %v", err)
-				}
-			}
+	stopHeartbeat := w.renewHeartbeat(ctx, pulse)
+	defer func() {
+		// Keep the heartbeat live until handlers drain (#110).
+		w.drain()
+		stopHeartbeat()
+		cleanupCtx, cancel := finalizeContext(ctx)
+		defer cancel()
+		if err := w.heartbeatStore().RemoveWorker(cleanupCtx, pulse.ID); err != nil {
+			w.cfg.Logger.Printf("jobs remove heartbeat: %v", err)
 		}
 	}()
 
@@ -131,6 +116,8 @@ func (w *Worker) Run(ctx context.Context) error {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				// A predecessor can still look alive at startup (#415).
+				w.recoverOrphaned(ctx)
 				if n, err := RunScheduler(ctx, w.cfg.Store, time.Now().UTC()); err != nil {
 					w.cfg.Logger.Printf("jobs scheduler: %v", err)
 				} else if n > 0 {
@@ -176,6 +163,38 @@ func (w *Worker) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
+func (w *Worker) recoverOrphaned(ctx context.Context) {
+	if n, err := w.cfg.Store.RequeueOrphaned(ctx, DefaultWorkerStale); err != nil {
+		w.cfg.Logger.Printf("jobs requeue-orphaned: %v", err)
+	} else if n > 0 {
+		w.cfg.Logger.Printf("jobs requeued %d orphaned job(s)", n)
+	}
+}
+
+func (w *Worker) renewHeartbeat(ctx context.Context, pulse WorkerPulse) func() {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(min(w.cfg.PollInterval, DefaultWorkerStale/3))
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := w.heartbeatStore().TouchWorker(ctx, pulse); err != nil && ctx.Err() == nil {
+					w.cfg.Logger.Printf("jobs heartbeat: %v", err)
+				}
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 const (
 	pollBackoffMin = time.Second
 	pollBackoffMax = 30 * time.Second
@@ -206,32 +225,31 @@ func sleepContext(ctx context.Context, d time.Duration) bool {
 
 func (w *Worker) pollOnce(ctx context.Context) error {
 	for _, queue := range w.cfg.Queues {
-		job, err := w.cfg.Store.ClaimFor(ctx, queue, w.id)
+		job, claimVersion, err := w.cfg.Store.claimFor(ctx, queue, w.id)
 		if err != nil {
 			return err
 		}
 		if job == nil {
 			continue
 		}
-		w.runJob(ctx, job)
+		w.runJob(ctx, job, claimVersion)
 	}
 	return nil
 }
 
-func (w *Worker) runJob(ctx context.Context, job *Job) {
+func (w *Worker) runJob(ctx context.Context, job *Job, claimVersion int64) {
 	err := w.perform(ctx, job)
+	markCtx, cancel := finalizeContext(ctx)
+	defer cancel()
 	if err == nil {
-		markCtx, cancel := finalizeContext(ctx)
-		defer cancel()
-		if markErr := w.cfg.Store.MarkFinished(markCtx, job.ID); markErr != nil {
+		if markErr := w.cfg.Store.markFinished(markCtx, job.ID, claimVersion); markErr != nil {
 			w.cfg.Logger.Printf("jobs finish id=%d: %v", job.ID, markErr)
+			return
 		}
 		w.cfg.Logger.Printf("jobs finished id=%d kind=%s", job.ID, job.Kind)
 		return
 	}
-	markCtx, cancel := finalizeContext(ctx)
-	defer cancel()
-	if markErr := w.cfg.Store.MarkFailed(markCtx, job.ID, err, job.Attempts, job.MaxAttempts); markErr != nil {
+	if markErr := w.cfg.Store.markFailed(markCtx, job.ID, claimVersion, err, job.Attempts, job.MaxAttempts); markErr != nil {
 		w.cfg.Logger.Printf("jobs fail id=%d: %v (mark: %v)", job.ID, err, markErr)
 		return
 	}

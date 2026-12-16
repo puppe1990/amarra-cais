@@ -31,15 +31,19 @@ test.describe("service worker", { tag: "@sw" }, () => {
     await expect(page.getByRole("heading", { name: "You are offline" })).toBeVisible();
   });
 
-  test("logout message clears the static cache", async ({ page }) => {
+  test("logout message clears runtime entries but leaves the offline page", async ({
+    page,
+    context,
+  }) => {
     await page.goto("/login");
-    await page.evaluate(async () => {
+    const runtimeCache = await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
       const keys = await caches.keys();
-      if (keys[0]) {
-        const cache = await caches.open(keys[0]);
-        await cache.put("/static/js/amarra.js", new Response("cached"));
-      }
+      const precache = keys.find((key) => key.endsWith("-precache"));
+      const runtime = precache?.slice(0, -"-precache".length) || keys[0];
+      const cache = await caches.open(runtime);
+      await cache.put("/static/js/amarra.js", new Response("cached"));
+      return runtime;
     });
 
     await page.evaluate(async () => {
@@ -48,12 +52,11 @@ test.describe("service worker", { tag: "@sw" }, () => {
     });
 
     await expect
-      .poll(async () =>
-        page.evaluate(async () => {
-          const keys = await caches.keys();
-          return keys.length;
-        })
-      )
-      .toBe(0);
+      .poll(async () => page.evaluate((name) => caches.has(name), runtimeCache))
+      .toBe(false);
+
+    await context.setOffline(true);
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "You are offline" })).toBeVisible();
   });
 });

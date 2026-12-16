@@ -148,11 +148,17 @@ WHERE status = ?
 
 // ClaimFor is Claim tagged with the worker id so RequeueOrphaned can skip live work.
 func (s *Store) ClaimFor(ctx context.Context, queue, workerID string) (*Job, error) {
+	job, _, err := s.claimFor(ctx, queue, workerID)
+	return job, err
+}
+
+func (s *Store) claimFor(ctx context.Context, queue, workerID string) (*Job, int64, error) {
 	var j Job
 	var payload string
+	var claimVersion int64
 	err := s.db.QueryRowContext(ctx, `
 UPDATE jobs
-SET status = ?, attempts = attempts + 1, last_error = NULL,
+SET status = ?, attempts = attempts + 1, claim_version = claim_version + 1, last_error = NULL,
     started_at = datetime('now'), worker_id = ?
 WHERE id = (
   SELECT id FROM jobs
@@ -161,16 +167,16 @@ WHERE id = (
   ORDER BY priority ASC, id ASC
   LIMIT 1
 )
-RETURNING id, kind, payload, priority, attempts, max_attempts`,
+RETURNING id, kind, payload, priority, attempts, max_attempts, claim_version`,
 		StatusRunning, workerID, queue, StatusReady,
-	).Scan(&j.ID, &j.Kind, &payload, &j.Priority, &j.Attempts, &j.MaxAttempts)
+	).Scan(&j.ID, &j.Kind, &payload, &j.Priority, &j.Attempts, &j.MaxAttempts, &claimVersion)
 	if err == sql.ErrNoRows {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("claim job: %w", err)
+		return nil, 0, fmt.Errorf("claim job: %w", err)
 	}
 	j.Queue = queue
 	j.Payload = []byte(payload)
-	return &j, nil
+	return &j, claimVersion, nil
 }

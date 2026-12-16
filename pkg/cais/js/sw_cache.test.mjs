@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const SW_SOURCE = readFileSync(new URL("../pwa/assets/sw.js", import.meta.url), "utf8");
+const CACHE = "cais-static-v1";
 
 function response(body, headers = {}) {
   return {
@@ -28,24 +29,16 @@ function request(url, { method = "GET", mode = "cors", accept = "text/html" } = 
   };
 }
 
-function createServiceWorker({ fetchImpl } = {}) {
+function createServiceWorker({ fetchImpl, putError } = {}) {
   const handlers = {};
-  const cacheStore = new Map();
+  const stores = new Map();
+  const cacheEntries = (name) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    return stores.get(name);
+  };
+  const cacheStore = cacheEntries(CACHE);
   const deleted = [];
   const fetchCalls = [];
-  const cache = {
-    put(req, res) {
-      cacheStore.set(req.url, res);
-      return Promise.resolve();
-    },
-    match(req) {
-      return Promise.resolve(cacheStore.get(typeof req === "string" ? req : req.url));
-    },
-    addAll(urls) {
-      for (const url of urls) cacheStore.set(url, response(url));
-      return Promise.resolve();
-    },
-  };
   const sandbox = {
     self: {
       addEventListener(type, fn) {
@@ -61,19 +54,32 @@ function createServiceWorker({ fetchImpl } = {}) {
       },
     },
     caches: {
-      open() {
-        return Promise.resolve(cache);
+      async open(name) {
+        const entries = cacheEntries(name);
+        return {
+          async put(req, res) {
+            if (putError) throw putError;
+            entries.set(req.url, res);
+          },
+          async addAll(urls) {
+            for (const url of urls)
+              entries.set(new URL(url, "https://app.test").href, response(url));
+          },
+        };
       },
       keys() {
-        return Promise.resolve([]);
+        return Promise.resolve([...stores.keys()]);
       },
       delete(name) {
         deleted.push(name);
-        return Promise.resolve(true);
+        return Promise.resolve(stores.delete(name));
       },
-      match(req) {
+      async match(req, { cacheName } = {}) {
         const key = typeof req === "string" ? new URL(req, "https://app.test").href : req.url;
-        return Promise.resolve(cacheStore.get(key));
+        if (cacheName) return stores.get(cacheName)?.get(key);
+        for (const entries of stores.values()) {
+          if (entries.has(key)) return entries.get(key);
+        }
       },
     },
     fetch: (req, init) => {
@@ -86,6 +92,14 @@ function createServiceWorker({ fetchImpl } = {}) {
   vm.createContext(sandbox);
   vm.runInContext(SW_SOURCE, sandbox);
   return { handlers, cacheStore, deleted, fetchCalls };
+}
+
+async function fireLifecycle(handlers, type, fields = {}) {
+  const pending = [];
+  for (const fn of handlers[type] || []) {
+    fn({ ...fields, waitUntil: (promise) => pending.push(promise) });
+  }
+  await Promise.all(pending);
 }
 
 async function fire(handlers, req) {
@@ -140,11 +154,11 @@ test("navigation fallback serves offline.html instead of a cached page", async (
   const { handlers, cacheStore } = createServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
   });
-  cacheStore.set("https://app.test/static/offline.html", response("offline-shell"));
+  await fireLifecycle(handlers, "install");
   cacheStore.set("https://app.test/dashboard", response("previous-user-dashboard"));
 
   const res = await fire(handlers, request("https://app.test/dashboard", { mode: "navigate" }));
-  assert.equal(res.body, "offline-shell");
+  assert.equal(res.body, "/static/offline.html");
 });
 
 test("Drive fragment failure never serves a cached page", async () => {
@@ -157,26 +171,37 @@ test("Drive fragment failure never serves a cached page", async () => {
   assert.equal(res.type, "error");
 });
 
-test("POST /logout clears cached entries", async () => {
-  const { handlers, cacheStore, deleted } = createServiceWorker({
-    fetchImpl: () => Promise.resolve(response("", { location: "/login" })),
+for (const trigger of ["POST /logout", "amarra:clear-cache"]) {
+  test(`${trigger} clears runtime entries and preserves the offline page`, async () => {
+    const { handlers, cacheStore, deleted } = createServiceWorker({
+      fetchImpl: async (req) => {
+        if (req.method === "POST") return response("", { location: "/login" });
+        throw new Error("offline");
+      },
+    });
+    await fireLifecycle(handlers, "install");
+    await fireLifecycle(handlers, "activate");
+    cacheStore.set("https://app.test/dashboard", response("previous page"));
+
+    if (trigger === "POST /logout") {
+      const res = await fire(handlers, request("https://app.test/logout", { method: "POST" }));
+      assert.equal(res.ok, true);
+    } else {
+      await fireLifecycle(handlers, "message", { data: { type: trigger } });
+    }
+    assert.deepEqual(deleted, [CACHE]);
+    const navigation = await fire(handlers, request("https://app.test/", { mode: "navigate" }));
+    assert.equal(navigation.body, "/static/offline.html");
   });
-  cacheStore.set("https://app.test/dashboard", response("secret"));
+}
 
-  const res = await fire(handlers, request("https://app.test/logout", { method: "POST" }));
-  assert.equal(res.ok, true);
-  assert.ok(deleted.length > 0, "logout must clear the cache");
-});
-
-test("amarra:clear-cache message wipes the cache", async () => {
-  const { handlers, deleted } = createServiceWorker();
-  const waits = [];
-  for (const fn of handlers.message || []) {
-    fn({ data: { type: "amarra:clear-cache" }, waitUntil: (promise) => waits.push(promise) });
-  }
-  await Promise.all(waits);
-  assert.ok(deleted.length > 0, "message must clear the cache");
-});
+for (const path of ["/static/css/styles.css", "/static/img/hero.jpg"]) {
+  test(`service worker returns ${path} when Cache.put fails`, async () => {
+    const { handlers } = createServiceWorker({ putError: new Error("QuotaExceededError") });
+    const res = await fire(handlers, request(`https://app.test${path}`));
+    assert.equal(res.body, "ok");
+  });
+}
 
 // #359: network-first for amarra.js/css used a bare fetch(), so the browser
 // HTTP cache could still return last year's bytes even after a deploy.

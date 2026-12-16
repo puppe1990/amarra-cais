@@ -1,5 +1,7 @@
 const CACHE_VERSION = 1;
-const CACHE = "cais-static-v" + CACHE_VERSION;
+const CACHE_PREFIX = "cais-static-v";
+const CACHE = CACHE_PREFIX + CACHE_VERSION;
+const PRECACHE_NAME = CACHE + "-precache";
 
 const PRECACHE = [
   "/static/css/styles.css",
@@ -13,7 +15,7 @@ const PRECACHE = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
-      .open(CACHE)
+      .open(PRECACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE))
       .then(() => self.skipWaiting())
   );
@@ -23,7 +25,13 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE && k !== PRECACHE_NAME)
+            .map((k) => caches.delete(k))
+        )
+      )
       .then(() => self.clients.claim())
   );
 });
@@ -31,13 +39,31 @@ self.addEventListener("activate", (event) => {
 // #114: view.Write sends Cache-Control: no-store on authenticated pages, and
 // Drive fragments are per-user. The SW used to persist any ok response, so a
 // shared device could serve the previous user's dashboard offline.
-function putIfCacheable(request, response) {
+async function putIfCacheable(request, response) {
   const cacheControl = response.headers.get("cache-control") || "";
-  if (/no-store|private/i.test(cacheControl)) {
-    return Promise.resolve();
-  }
+  if (/no-store|private/i.test(cacheControl)) return;
   const copy = response.clone();
-  return caches.open(CACHE).then((cache) => cache.put(request, copy));
+  const cache = await caches.open(CACHE);
+  await cache.put(request, copy);
+}
+
+async function cacheResponse(request, response) {
+  if (response?.ok) {
+    try {
+      await putIfCacheable(request, response);
+    } catch {
+      // Storage failures must not discard a valid network response (#417).
+    }
+  }
+  return response;
+}
+
+function matchCache(request, cacheName) {
+  return caches.match(request, { cacheName }).catch(() => undefined);
+}
+
+async function cachedStatic(request) {
+  return (await matchCache(request, CACHE)) ?? matchCache(request, PRECACHE_NAME);
 }
 
 // Network-first for HTML Drive, /static/js/ (amarra.js + app JS), and
@@ -51,35 +77,21 @@ function networkFirst(request, fallbackURL, allowCachedFallback = false) {
   // #359: a bare fetch() can be satisfied by a year-old HTTP cache of the
   // unversioned URL. no-cache revalidates; Cache Storage still covers offline.
   return fetch(request, { cache: "no-cache" })
-    .then(async (response) => {
-      if (response && response.ok) {
-        await putIfCacheable(request, response);
-      }
-      return response;
-    })
-    .catch(() => {
+    .then((response) => (allowCachedFallback ? cacheResponse(request, response) : response))
+    .catch(async () => {
       if (allowCachedFallback) {
-        return caches.match(request).then((cached) => {
-          if (cached) return cached;
-          if (!fallbackURL) return Response.error();
-          return caches.match(fallbackURL).then((fb) => fb || Response.error());
-        });
+        const cached = await cachedStatic(request);
+        if (cached) return cached;
       }
-      if (!fallbackURL) return Response.error();
-      return caches.match(fallbackURL).then((fb) => fb || Response.error());
+      const fallback = fallbackURL && (await matchCache(fallbackURL, PRECACHE_NAME));
+      return fallback || Response.error();
     });
 }
 
-function cacheFirst(request) {
-  return caches.match(request).then((cached) => {
-    if (cached) return cached;
-    return fetch(request).then((response) => {
-      if (response && response.ok) {
-        return putIfCacheable(request, response).then(() => response);
-      }
-      return response;
-    });
-  });
+async function cacheFirst(request) {
+  const cached = await cachedStatic(request);
+  if (cached) return cached;
+  return cacheResponse(request, await fetch(request));
 }
 
 // Apps may post { type: "amarra:clear-cache" } after a logout.
@@ -99,7 +111,8 @@ self.addEventListener("fetch", (event) => {
   if (request.method === "POST" && url.pathname === "/logout") {
     event.respondWith(
       fetch(request).then(async (response) => {
-        await caches.delete(CACHE);
+        // The public precache still serves offline.html after logout.
+        await caches.delete(CACHE).catch(() => {});
         return response;
       })
     );
