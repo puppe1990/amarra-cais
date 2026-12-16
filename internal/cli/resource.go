@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -29,7 +30,7 @@ func scaffoldResource(dir, name string, opts resourceOpts) error {
 		return err
 	}
 
-	migrationPath, migrationNum, err := nextMigrationFile(dir, data.Plural, opts.dryRun)
+	migrationPath, migrationNum, err := planMigrationFile(dir, data.Plural, true)
 	if err != nil {
 		return err
 	}
@@ -41,6 +42,14 @@ func scaffoldResource(dir, name string, opts resourceOpts) error {
 		selectPath := filepath.Join(dir, "internal/models/select_option.go")
 		if _, err := os.Stat(selectPath); os.IsNotExist(err) {
 			files["internal/models/select_option.go"] = tplSelectOptionModel
+		}
+	}
+
+	paths := fileRels(files)
+	slices.Sort(paths)
+	for _, path := range paths {
+		if _, err := checkResourceDestination(dir, path, opts.Force); err != nil {
+			return err
 		}
 	}
 
@@ -64,20 +73,19 @@ func scaffoldResource(dir, name string, opts resourceOpts) error {
 		return cause
 	}
 
-	for path, content := range files {
-		full := filepath.Join(dir, path)
-		if _, err := os.Stat(full); err == nil {
-			if !opts.Force {
-				return fmt.Errorf("%s already exists (use --force to overwrite)", path)
-			}
-			if opts.dryRun {
-				printfScaffold("update", path)
-				continue
-			}
-		} else {
+	for _, path := range paths {
+		exists, err := checkResourceDestination(dir, path, opts.Force)
+		if err != nil {
+			return fail(err)
+		}
+		if exists && opts.dryRun {
+			printfScaffold("update", path)
+			continue
+		}
+		if !exists {
 			created = append(created, path)
 		}
-		if err := writeScaffoldFile(full, []byte(content), 0o644, path, opts.dryRun); err != nil {
+		if err := writeScaffoldFile(filepath.Join(dir, path), []byte(files[path]), 0o644, path, opts.dryRun); err != nil {
 			return fail(err)
 		}
 	}
@@ -110,14 +118,29 @@ func scaffoldResource(dir, name string, opts resourceOpts) error {
 		return fail(err)
 	}
 	// Record after gofmt: formatting rewrites the generated files (#169).
-	rels := make([]string, 0, len(files))
-	for rel := range files {
-		rels = append(rels, filepath.ToSlash(rel))
+	for i, path := range paths {
+		paths[i] = filepath.ToSlash(path)
 	}
-	if err := recordGeneratedFiles(dir, rels); err != nil {
+	if err := recordGeneratedFiles(dir, paths); err != nil {
 		return fmt.Errorf("record generated manifest: %w", err)
 	}
 	return nil
+}
+
+func checkResourceDestination(dir, path string, force bool) (bool, error) {
+	info, err := os.Lstat(filepath.Join(dir, path))
+	switch {
+	case os.IsNotExist(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("inspect %s: %w", path, err)
+	case !force:
+		return true, fmt.Errorf("%s already exists (use --force to overwrite)", path)
+	case !info.Mode().IsRegular():
+		return true, fmt.Errorf("%s is not a regular file", path)
+	default:
+		return true, nil
+	}
 }
 
 // validateReferenceParents fails before any file is written when a references

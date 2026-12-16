@@ -1,11 +1,62 @@
 package cli
 
 import (
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestScaffoldResource_existingDestinationLeavesAppTreeUntouched(t *testing.T) {
+	appDir := newRollbackApp(t, "resourcecollision")
+	rel := "web/templates/pages/admin_widget_show.html"
+	if err := os.WriteFile(filepath.Join(appDir, rel), []byte("<p>Custom widget</p>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Also detect premature creation of the migrations directory.
+	if err := os.RemoveAll(filepath.Join(appDir, "internal/store/migrations")); err != nil {
+		t.Fatal(err)
+	}
+	before := resourceTree(t, appDir)
+	err := scaffoldResource(appDir, "widget", resourceOpts{Fields: "title:string"})
+	if err == nil || !strings.Contains(err.Error(), rel+" already exists") {
+		t.Fatalf("destination collision: %v", err)
+	}
+	after := resourceTree(t, appDir)
+	if !maps.Equal(before, after) {
+		for path, contents := range after {
+			if previous, ok := before[path]; !ok || previous != contents {
+				t.Errorf("failed generation created or changed %s", path)
+			}
+		}
+		for path := range before {
+			if _, ok := after[path]; !ok {
+				t.Errorf("failed generation removed %s", path)
+			}
+		}
+	}
+}
+
+func resourceTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	if err := fs.WalkDir(os.DirFS(dir), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			tree[path+"/"] = ""
+			return nil
+		}
+		tree[path] = mustReadFile(t, filepath.Join(dir, path))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
 
 func newRollbackApp(t *testing.T, name string) string {
 	t.Helper()

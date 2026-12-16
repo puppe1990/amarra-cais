@@ -14,8 +14,13 @@ func nextMigrationFile(dir, slug string, dryRun bool) (relPath, num string, err 
 			return "", "", err
 		}
 	}
+	return planMigrationFile(dir, slug, false)
+}
+
+func planMigrationFile(dir, slug string, allowMissing bool) (relPath, num string, err error) {
+	migrationsDir := filepath.Join(dir, "internal/store/migrations")
 	entries, err := os.ReadDir(migrationsDir)
-	if err != nil {
+	if err != nil && (!allowMissing || !os.IsNotExist(err)) {
 		return "", "", err
 	}
 	maxNum := 0
