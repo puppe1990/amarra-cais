@@ -4,6 +4,20 @@ All notable changes to the Cais framework are documented here.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.29.3] - 2026-12-16
+
+### Fixed
+
+- Workers recover jobs whose heartbeat expires after startup, keep their heartbeat while draining, and prevent a stale attempt from overwriting a new claim (#415).
+- `g resource` detects collisions before it writes templates, models, or migrations (#416).
+- The service worker returns successful network responses when cache writes fail, and logout preserves the public offline precache (#417).
+- Eager frames fetch once on connect. Lazy frames wait until they enter the viewport, then subsequent `src` changes fetch normally (#418).
+
+### Upgrade
+
+- Run `amarra-cais upgrade v0.29.3`. The worker and jobs dashboard add the claim version column automatically when opening existing databases.
+- Run `amarra-cais pwa` to refresh the vendored `amarra.js` and `sw.js`.
+
 ## [0.29.2] - 2026-12-13
 
 ### Fixed

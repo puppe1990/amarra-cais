@@ -10,6 +10,7 @@ type migrationStep struct {
 
 // frameworkMigrations is maintained per release, newest first.
 var frameworkMigrations = []migrationStep{
+	{Version: "0.29.3", Title: "Refresh service worker and Frame runtime assets", Action: "run amarra-cais pwa to refresh vendored amarra.js and sw.js; the worker and jobs dashboard add the job claim version column automatically"},
 	{Version: "0.29.2", Title: "Dialog hook syncs the top layer with the server HTML", Action: "run amarra-cais pwa so vendored amarra.js promotes <dialog open> on connect/422 and releases :modal when a morph drops open; apps can render <.modal open> / <.drawer open> and drop local amarra:morphed workarounds; --bump is still required after changing icons/images/manifest"},
 	{Version: "0.29.1", Title: "Drive/Live/theme start extract; generate map", Action: "no public API change. run amarra-cais pwa so vendored amarra.js matches the extracted start listeners; --bump is still required after changing icons/images/manifest"},
 	{Version: "0.29.0", Title: "destroy live, stream chat, and job", Action: "amarra-cais destroy now reverses g live, g stream chat and g job through .cais-generated.json; unknown generators list the real names instead of a phantom app"},
