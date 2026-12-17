@@ -1,11 +1,21 @@
 {{ define "content" }}
-<div class="p-6 max-w-md">
-  <label class="block text-sm text-foam/70 mb-1" for="dist">Distribuidora</label>
-  <select id="dist" name="distribuidora">
-    <option value="">Selecione…</option>
-    <option value="cpfl">Grupo CPFL</option>
-    <option value="enel">Enel</option>
-    <option value="cemig">Cemig</option>
-  </select>
+<div class="p-6" style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem">
+  <div>
+    <label class="amarra-label" for="dist">Distribuidora</label>
+    <select id="dist" name="distribuidora" class="amarra-field">
+      <option value="">Selecione…</option>
+      <option value="cpfl">Grupo CPFL</option>
+      <option value="enel">Enel</option>
+      <option value="cemig">Cemig</option>
+    </select>
+  </div>
+  <div>
+    <label class="amarra-label" for="uf">UF</label>
+    <select id="uf" name="uf" class="amarra-field">
+      <option value="">Selecione…</option>
+      <option value="sp">São Paulo</option>
+      <option value="rj">Rio</option>
+    </select>
+  </div>
 </div>
 {{ end }}

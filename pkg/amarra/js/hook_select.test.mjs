@@ -21,11 +21,13 @@ function makeNode(tag) {
     multiple: false,
     options: [],
     appendChild(child) {
+      child.parentNode?.removeChild?.(child);
       child.parentNode = this;
       this.children.push(child);
       return child;
     },
     insertBefore(child, ref) {
+      child.parentNode?.removeChild?.(child);
       child.parentNode = this;
       if (ref == null) {
         this.children.push(child);
@@ -151,23 +153,50 @@ function fakeSelect(
   return { doc, select, form };
 }
 
-const trigger = (select) => select.nextSibling.querySelector(".cais-select-search-trigger");
+function wrapperOf(select) {
+  const parent = select.parentNode;
+  if (parent?.classList?.contains("cais-select-search")) return parent;
+  return select.nextSibling;
+}
+const trigger = (select) => wrapperOf(select).querySelector(".cais-select-search-trigger");
 const label = (select) => trigger(select).querySelector(".cais-select-search-label").textContent;
-const panel = (select) => select.nextSibling.querySelector(".cais-select-search-panel");
-const input = (select) => select.nextSibling.querySelector(".cais-select-search-input");
-const options = (select) => select.nextSibling.querySelectorAll(".cais-select-search-option");
+const panel = (select) => wrapperOf(select).querySelector(".cais-select-search-panel");
+const input = (select) => wrapperOf(select).querySelector(".cais-select-search-input");
+const options = (select) => wrapperOf(select).querySelectorAll(".cais-select-search-option");
 
 test("select hook hides the native control and injects a trigger + search panel", () => {
   const { select } = fakeSelect();
   makeSelectSearch({ isCoarse: () => false }).connect(select);
 
   assert.equal(select.classList.contains("cais-select-search-native"), true);
-  const wrapper = select.nextSibling;
+  const wrapper = wrapperOf(select);
   assert.equal(wrapper.classList.contains("cais-select-search"), true);
   assert.ok(trigger(select), "trigger injected");
   assert.equal(panel(select).hidden, true, "panel starts closed");
   assert.ok(input(select), "search input injected");
   assert.equal(label(select), "Selecione...", "trigger mirrors the empty option");
+});
+
+// #414: an absolutely positioned native <select> as a sibling of the relative
+// wrapper uses a farther containing block; .amarra-field w-full then stretches
+// scrollWidth. Nesting the native control inside .cais-select-search clips it.
+test("select hook nests the native control inside the relative wrapper", () => {
+  const { select, form } = fakeSelect();
+  const hook = makeSelectSearch({ isCoarse: () => false });
+  hook.connect(select);
+
+  const wrapper = select.parentNode;
+  assert.equal(
+    wrapper.classList.contains("cais-select-search"),
+    true,
+    "native select is a child of .cais-select-search (#414)"
+  );
+  assert.equal(wrapper.parentNode, form);
+  assert.equal(select.classList.contains("cais-select-search-native"), true);
+
+  hook.disconnect(select);
+  assert.equal(select.parentNode, form, "unmount puts the native select back");
+  assert.equal(select.classList.contains("cais-select-search-native"), false);
 });
 
 test("select hook opens the panel and filters options case-insensitively", () => {
