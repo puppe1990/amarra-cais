@@ -59,6 +59,20 @@ const tplInputCSS = `@tailwind base;
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
+
+  /* #414: utilities + !important beat .amarra-field w-full. */
+  .cais-select-search-native {
+    position: absolute;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
 }
 
 @layer components {
@@ -233,20 +247,6 @@ const tplInputCSS = `@tailwind base;
 
   .cais-select-search {
     @apply relative block w-full;
-  }
-
-  /* Native control stays in the DOM (form value, required, iOS) but is clipped
-     while the JS trigger takes over. */
-  .cais-select-search-native {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
   }
 
   .cais-select-search-trigger {

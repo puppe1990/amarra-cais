@@ -8,6 +8,35 @@ import (
 	"testing"
 )
 
+// #414: .amarra-field @apply w-full lives in utilities. A clip in @layer
+// components loses, so the absolutely positioned native <select> stretches
+// scrollWidth. The clip must sit in utilities and pin width with !important.
+func TestTplInputCSS_selectNativeClipBeatsFieldWidth(t *testing.T) {
+	utilities := strings.Index(tplInputCSS, "@layer utilities {")
+	components := strings.Index(tplInputCSS, "@layer components {")
+	native := strings.Index(tplInputCSS, ".cais-select-search-native")
+	if utilities < 0 || components < 0 || native < 0 {
+		t.Fatal("input.css missing utilities, components, or .cais-select-search-native")
+	}
+	if native < utilities || native > components {
+		t.Error(".cais-select-search-native clip must live in @layer utilities so it beats .amarra-field w-full (#414)")
+	}
+	end := strings.Index(tplInputCSS[native:], "}")
+	if end < 0 {
+		t.Fatal(".cais-select-search-native block is not closed")
+	}
+	block := tplInputCSS[native : native+end]
+	if !strings.Contains(block, "width: 1px !important") {
+		t.Error("native clip width must use !important so w-full cannot stretch the control (#414)")
+	}
+	if !strings.Contains(block, "height: 1px !important") {
+		t.Error("native clip height must use !important (#414)")
+	}
+	if !strings.Contains(block, "clip-path: inset(50%)") {
+		t.Error("native clip needs clip-path: inset(50%) as a belt over clip:rect (#414)")
+	}
+}
+
 func TestTplInputCSS_passwordToggleOverlaysInput(t *testing.T) {
 	for _, want := range []string{
 		".cais-password-wrap {",

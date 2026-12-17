@@ -94,9 +94,11 @@ function buildUI(selectEl, doc) {
 
   panel.appendChild(input);
   panel.appendChild(list);
+  const parent = selectEl.parentNode;
+  parent.insertBefore(wrapper, selectEl);
+  wrapper.appendChild(selectEl);
   wrapper.appendChild(trigger);
   wrapper.appendChild(panel);
-  selectEl.parentNode.insertBefore(wrapper, selectEl.nextSibling);
   return { doc, wrapper, trigger, panel, input, list, rows, label };
 }
 
@@ -279,7 +281,9 @@ function unmount(selectEl) {
   state.doc?.removeEventListener?.("click", state.onDocClick, true);
   state.observer?.disconnect?.();
   unbindRows(state);
-  wrapper.parentNode?.removeChild?.(wrapper);
+  const parent = wrapper.parentNode;
+  parent?.insertBefore?.(selectEl, wrapper);
+  parent?.removeChild?.(wrapper);
   selectEl.classList.remove(SR_CLASS);
   delete selectEl[STATE];
 }

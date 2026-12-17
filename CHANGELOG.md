@@ -4,6 +4,17 @@ All notable changes to the Cais framework are documented here.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Scaffold and `g ci` pre-commit run the app's npm Prettier (`npx --no-install`, `language: system`) instead of `pre-commit/mirrors-prettier` v4 alpha, which pulled nodeenv Node 27 (#413).
+- Searchable select: the native `<select>` is nested inside `.cais-select-search`, and the clip class lives in `@layer utilities` with `width/height: 1px !important` and `clip-path: inset(50%)`, so `.amarra-field` `w-full` cannot stretch `scrollWidth` (#414).
+
+### Upgrade
+
+- Patch: no API change. Run `amarra-cais pwa` so vendored `amarra.js` nests the native select. Copy the `.cais-select-search-native` utilities-layer clip from a fresh scaffold's `input.css` and rebuild CSS.
+
 ## [0.29.3] - 2026-12-16
 
 ### Fixed
