@@ -8,8 +8,8 @@ import (
 )
 
 func TestDefaultScaffoldCaisVersion_MatchesRelease(t *testing.T) {
-	if defaultScaffoldCaisVersion != "0.29.3" {
-		t.Errorf("defaultScaffoldCaisVersion = %q, want 0.29.3 so amarra-cais new pins the tagged release", defaultScaffoldCaisVersion)
+	if defaultScaffoldCaisVersion != "0.29.4" {
+		t.Errorf("defaultScaffoldCaisVersion = %q, want 0.29.4 so amarra-cais new pins the tagged release", defaultScaffoldCaisVersion)
 	}
 }
 
@@ -19,11 +19,11 @@ func TestREADME_GoInstallPinsCurrentRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(body)
-	if !strings.Contains(text, "amarra-cais@v0.29.3") {
-		t.Error("README go install should pin @v0.29.3")
+	if !strings.Contains(text, "amarra-cais@v0.29.4") {
+		t.Error("README go install should pin @v0.29.4")
 	}
-	if strings.Contains(text, "amarra-cais@v0.29.2") {
-		t.Error("README still pins @v0.29.2")
+	if strings.Contains(text, "amarra-cais@v0.29.3") {
+		t.Error("README still pins @v0.29.3")
 	}
 }
 

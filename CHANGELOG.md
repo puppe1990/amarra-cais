@@ -6,6 +6,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/). Versioning foll
 
 ## [Unreleased]
 
+## [0.29.4] - 2026-12-17
+
 ### Fixed
 
 - Scaffold and `g ci` pre-commit run the app's npm Prettier (`npx --no-install`, `language: system`) instead of `pre-commit/mirrors-prettier` v4 alpha, which pulled nodeenv Node 27 (#413).
@@ -13,7 +15,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/). Versioning foll
 
 ### Upgrade
 
-- Patch: no API change. Run `amarra-cais pwa` so vendored `amarra.js` nests the native select. Copy the `.cais-select-search-native` utilities-layer clip from a fresh scaffold's `input.css` and rebuild CSS.
+- Patch release: no API change. Run `amarra-cais upgrade v0.29.4`.
+- Run `amarra-cais pwa` so vendored `amarra.js` nests the native select. Copy the `.cais-select-search-native` utilities-layer clip from a fresh scaffold's `input.css` and rebuild CSS.
 
 ## [0.29.3] - 2026-12-16
 
