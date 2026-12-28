@@ -188,6 +188,52 @@ func TestCLI_PWA_PreservesBrandAssetsUnlessForced(t *testing.T) {
 	}
 }
 
+// #421: `amarra-cais pwa` regenerates sw.js from the embedded template; rules
+// kept in web/sw.custom.js must survive pwa runs (Hora Solar PDF bypass case).
+func TestCLI_PWA_PreservesSWCustomRules(t *testing.T) {
+	t.Setenv("CAIS_SKIP_TIDY", "1")
+	dir := t.TempDir()
+	if err := scaffoldNewApp(dir, scaffoldData{
+		AppName:    "pwa",
+		ModulePath: "github.com/puppe1990/pwa",
+	}, true, false); err != nil {
+		t.Fatal(err)
+	}
+	rule := `self.amarraSwFetchBefore = (event, request, url) =>
+  /^\/projetos\/\d+\/(pdf|xlsx|docx|dwg|dxf|svg)\//.test(url.pathname);`
+	customPath := filepath.Join(dir, "web", "sw.custom.js")
+	if err := os.WriteFile(customPath, []byte(rule+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &CLI{Out: &bytes.Buffer{}}
+	orig, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+
+	for _, args := range [][]string{nil, nil, {"--bump"}} {
+		if err := c.cmdPWA(args); err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(filepath.Join(dir, "web/static/js/sw.js"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), rule) {
+			t.Fatalf("pwa %v dropped web/sw.custom.js rules:\n%s", args, body)
+		}
+	}
+	got, err := os.ReadFile(customPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != rule+"\n" {
+		t.Errorf("web/sw.custom.js was rewritten:\n%s", got)
+	}
+}
+
 func TestCLI_PWA_Bump(t *testing.T) {
 	t.Setenv("CAIS_SKIP_TIDY", "1")
 	dir := t.TempDir()

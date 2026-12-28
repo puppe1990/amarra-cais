@@ -88,10 +88,11 @@ function createServiceWorker({ fetchImpl, putError } = {}) {
     },
     Response: { error: () => ({ type: "error" }) },
     URL,
+    console: { error() {} },
   };
   vm.createContext(sandbox);
   vm.runInContext(SW_SOURCE, sandbox);
-  return { handlers, cacheStore, deleted, fetchCalls };
+  return { handlers, cacheStore, deleted, fetchCalls, self: sandbox.self };
 }
 
 async function fireLifecycle(handlers, type, fields = {}) {
@@ -280,4 +281,58 @@ test("network-first CSS still falls back to Cache Storage when offline", async (
     request("https://app.test/static/css/styles.css", { accept: "text/css" })
   );
   assert.equal(res.body, "cached-css");
+});
+
+// #421: web/sw.custom.js rules reach the SW through self.amarraSwFetchBefore.
+// Returning true lets the browser handle the request (no respondWith at all).
+test("custom fetch hook can bypass framework navigation handling", async () => {
+  const seen = [];
+  const sw = createServiceWorker({
+    fetchImpl: () => Promise.resolve(response("html")),
+  });
+  sw.self.amarraSwFetchBefore = (event, request, url) => {
+    seen.push({ method: request.method, path: url.pathname });
+    return /^\/projetos\/\d+\/(pdf|xlsx|docx|dwg|dxf|svg)\//.test(url.pathname);
+  };
+  const res = await fire(
+    sw.handlers,
+    request("https://app.test/projetos/12/pdf/unifilar.pdf", { mode: "navigate" })
+  );
+  assert.equal(res, undefined, "bypassed request must not call event.respondWith");
+  assert.equal(sw.fetchCalls.length, 0, "framework handlers must not fetch a bypassed URL");
+  assert.deepEqual(seen, [{ method: "GET", path: "/projetos/12/pdf/unifilar.pdf" }]);
+});
+
+test("custom fetch hook can answer a request itself", async () => {
+  const sw = createServiceWorker({
+    fetchImpl: () => Promise.reject(new Error("network must not run")),
+  });
+  sw.self.amarraSwFetchBefore = (event, request, url) => {
+    if (url.pathname !== "/api/custom") return false;
+    event.respondWith(Promise.resolve(response("custom-response")));
+    return true;
+  };
+  const res = await fire(sw.handlers, request("https://app.test/api/custom", { mode: "cors" }));
+  assert.equal(res.body, "custom-response");
+  assert.equal(sw.fetchCalls.length, 0);
+});
+
+test("non-matching requests continue through framework fetch handling", async () => {
+  const sw = createServiceWorker({
+    fetchImpl: () => Promise.resolve(response("dashboard")),
+  });
+  sw.self.amarraSwFetchBefore = () => false;
+  const res = await fire(sw.handlers, request("https://app.test/dashboard", { mode: "navigate" }));
+  assert.equal(res.body, "dashboard");
+});
+
+test("a throwing custom fetch hook does not break framework handling", async () => {
+  const sw = createServiceWorker({
+    fetchImpl: () => Promise.resolve(response("dashboard")),
+  });
+  sw.self.amarraSwFetchBefore = () => {
+    throw new Error("boom");
+  };
+  const res = await fire(sw.handlers, request("https://app.test/dashboard", { mode: "navigate" }));
+  assert.equal(res.body, "dashboard");
 });

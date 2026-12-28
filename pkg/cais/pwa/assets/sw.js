@@ -94,6 +94,10 @@ async function cacheFirst(request) {
   return cacheResponse(request, await fetch(request));
 }
 
+// #421: app-specific rules live in web/sw.custom.js. `amarra-cais pwa` injects
+// that file here so template updates keep them.
+// amarra:sw-custom
+
 // Apps may post { type: "amarra:clear-cache" } after a logout.
 self.addEventListener("message", (event) => {
   const data = event.data || {};
@@ -105,6 +109,18 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
+
+  // #421: app rules from web/sw.custom.js run before framework handlers.
+  // Return true from self.amarraSwFetchBefore(event, request, url) to bypass.
+  if (typeof self.amarraSwFetchBefore === "function") {
+    let bypass = false;
+    try {
+      bypass = self.amarraSwFetchBefore(event, request, url) === true;
+    } catch (err) {
+      console.error("amarraSwFetchBefore failed", err);
+    }
+    if (bypass) return;
+  }
 
   // Logout wipes user-scoped entries even if a page had been cached before the
   // no-store policy existed.

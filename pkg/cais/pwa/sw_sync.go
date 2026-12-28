@@ -22,7 +22,8 @@ func HasNetworkFirstSPA(swBody string) bool {
 }
 
 // SyncServiceWorker overwrites web/static/js/sw.js with the embedded current
-// template (network-first for HTML, /static/js/, and /static/css/).
+// template (network-first for HTML, /static/js/, and /static/css/), injecting
+// app-owned rules from web/sw.custom.js at the #421 marker.
 // Preserves the existing CACHE_VERSION when present so a follow-up bump is optional.
 // Returns true when the file was written or strategy upgraded.
 func SyncServiceWorker(appDir string) (updated bool, version int, err error) {
@@ -46,6 +47,14 @@ func SyncServiceWorker(appDir string) (updated bool, version int, err error) {
 	body := string(tpl)
 	if prevVersion > 1 {
 		body = cacheVersionRe.ReplaceAllString(body, fmt.Sprintf("const CACHE_VERSION = %d;", prevVersion))
+	}
+	custom, err := readSWCustom(appDir)
+	if err != nil {
+		return false, 0, err
+	}
+	body, err = injectSWCustom(body, custom)
+	if err != nil {
+		return false, 0, err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

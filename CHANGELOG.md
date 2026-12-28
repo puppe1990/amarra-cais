@@ -6,6 +6,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/). Versioning foll
 
 ## [Unreleased]
 
+### Fixed
+
+- `amarra-cais pwa` no longer discards app-specific service worker rules: keep them in `web/sw.custom.js` (injected at the `// amarra:sw-custom` marker) and define `self.amarraSwFetchBefore(event, request, url)` returning `true` to bypass the framework fetch handlers (#421).
+
 ## [0.29.4] - 2026-12-17
 
 ### Fixed

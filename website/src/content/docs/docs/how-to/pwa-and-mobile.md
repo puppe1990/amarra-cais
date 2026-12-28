@@ -27,6 +27,26 @@ amarra-cais pwa --bump
 
 That refreshes the vendored assets and increments `CACHE_VERSION` in `sw.js`. `amarra-cais dev` auto-bumps the cache whenever `sw.js` exists, so local iteration stays fresh without a manual step. The service worker is network-first for `/static/js/` (framework and app JS) and `/static/css/`, and those fetches use `cache: "no-cache"` so a deploy is not stuck behind a year-old HTTP cache. Icons, images, and the web manifest stay cache-first and still need `--bump`.
 
+## Custom service worker rules
+
+`web/static/js/sw.js` is generated: every `amarra-cais pwa` (and every framework upgrade that asks for it) rewrites the file from the embedded template, so do not edit `sw.js` directly. Keep app-specific rules in `web/sw.custom.js` — `amarra-cais pwa` injects that file into the generated worker and never overwrites the source file.
+
+The injected code runs once when the worker boots, after the framework helpers, so it can add constants, precache entries, or extra listeners. To intercept fetches **before** the built-in handlers (and before the `navigate` offline fallback), define `self.amarraSwFetchBefore(event, request, url)`. Return `true` to bypass the framework handling — it only calls `event.respondWith()` when the hook returns anything other than `true`:
+
+```js
+// web/sw.custom.js
+self.amarraSwFetchBefore = (event, request, url) => {
+  // Let the browser download these documents directly; the navigate handler
+  // would intercept them and Chrome would save the file with the wrong name.
+  if (/^\/projetos\/\d+\/(pdf|xlsx|docx|dwg|dxf|svg)\//.test(url.pathname)) {
+    return true;
+  }
+  return false; // continue with the built-in network-first/cache-first rules
+};
+```
+
+Returning `true` without calling `event.respondWith()` hands the request to the browser untouched. Call `event.respondWith(...)` inside the hook and return `true` to answer it yourself. If the hook throws, the error is logged and the built-in handlers still run. Re-run `amarra-cais pwa` after editing `web/sw.custom.js` so the change lands in `sw.js` (add `--bump` when phones should also drop their caches).
+
 ## Run the mobile checks
 
 ```bash

@@ -27,6 +27,26 @@ amarra-cais pwa --bump
 
 Isso atualiza os assets vendored e incrementa `CACHE_VERSION` em `sw.js`. `amarra-cais dev` incrementa o cache automaticamente sempre que `sw.js` existe, então a iteração local fica atualizada sem um passo manual. O service worker é network-first para `/static/js/` (JS do framework e da app) e `/static/css/`, e esses fetches usam `cache: "no-cache"` para um deploy não ficar preso no cache HTTP do ano passado. Ícones, imagens e o web manifest continuam cache-first e ainda precisam de `--bump`.
 
+## Regras próprias no service worker
+
+`web/static/js/sw.js` é gerado: todo `amarra-cais pwa` (e todo upgrade do framework que pede para rodá-lo) reescreve o arquivo a partir do template embutido, então não edite `sw.js` direto. Guarde as regras específicas do app em `web/sw.custom.js` — o `amarra-cais pwa` injeta esse arquivo no worker gerado e nunca sobrescreve o arquivo-fonte.
+
+O código injetado roda uma vez quando o worker inicia, depois dos helpers do framework, então pode adicionar constantes, entradas de precache ou listeners extras. Para interceptar fetches **antes** dos handlers embutidos (e antes do fallback offline de `navigate`), defina `self.amarraSwFetchBefore(event, request, url)`. Retorne `true` para pular o tratamento do framework — ele só chama `event.respondWith()` quando o hook não retorna `true`:
+
+```js
+// web/sw.custom.js
+self.amarraSwFetchBefore = (event, request, url) => {
+  // Deixe o navegador baixar estes documentos direto; o handler de navigate
+  // interceptaria e o Chrome salvaria o arquivo com o nome errado.
+  if (/^\/projetos\/\d+\/(pdf|xlsx|docx|dwg|dxf|svg)\//.test(url.pathname)) {
+    return true;
+  }
+  return false; // segue as regras embutidas de network-first/cache-first
+};
+```
+
+Retornar `true` sem chamar `event.respondWith()` entrega a requisição ao navegador sem tocar nela. Chame `event.respondWith(...)` dentro do hook e retorne `true` para responder você mesmo. Se o hook lançar erro, o erro é logado e os handlers embutidos continuam rodando. Rode `amarra-cais pwa` de novo depois de editar `web/sw.custom.js` para a mudança entrar no `sw.js` (use `--bump` quando os celulares também precisarem descartar os caches).
+
 ## Rode as verificações mobile
 
 ```bash
