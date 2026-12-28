@@ -6,9 +6,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/). Versioning foll
 
 ## [Unreleased]
 
+## [0.29.5] - 2026-12-28
+
 ### Fixed
 
 - `amarra-cais pwa` no longer discards app-specific service worker rules: keep them in `web/sw.custom.js` (injected at the `// amarra:sw-custom` marker) and define `self.amarraSwFetchBefore(event, request, url)` returning `true` to bypass the framework fetch handlers (#421).
+
+### Upgrade
+
+- Patch release: no API change. Run `amarra-cais upgrade v0.29.5` and `amarra-cais pwa` to refresh vendored `sw.js`. Move rules that were edited directly into `sw.js` to `web/sw.custom.js` (see the PWA guide); `--bump` is still required after icon, image, or manifest changes.
 
 ## [0.29.4] - 2026-12-17
 
